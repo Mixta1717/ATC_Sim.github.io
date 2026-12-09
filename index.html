@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VTBS ATC Sim</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#07110d;color:#cfe8da;font:14px/1.4 system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#0d1f18;flex-wrap:wrap}
+button,select{font:inherit;color:inherit;background:#16352a;border:1px solid #2d6a52;border-radius:6px;padding:6px 12px;cursor:pointer}
+button.on{background:#2f8f68;color:#fff}
+.badge{background:#e0a100;color:#000;border-radius:9px;padding:0 6px;margin-left:6px;font-weight:700}
+#score{margin-left:auto;font-size:18px;font-weight:700}
+main{flex:1;display:flex;min-height:0}
+#view{flex:1;position:relative;min-width:0}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#alert{position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#c62828;color:#fff;padding:6px 14px;border-radius:6px;font-weight:700;display:none;z-index:2;white-space:nowrap}
+aside{width:340px;display:flex;flex-direction:column;border-left:1px solid #1d4535;min-height:0}
+#strips{max-height:55%;overflow:auto;padding:6px}
+.strip{border:1px solid #2d6a52;border-radius:6px;padding:4px 8px;margin-bottom:4px}
+.strip.wait{border-color:#e0a100}
+#log{flex:1;overflow:auto;padding:6px;border-top:1px solid #1d4535;font-size:13px}
+#log div{margin-bottom:4px}
+.me{color:#8fd3ff}.ac{color:#b8f5a0}.sys{color:#ffc857}
+#ptt{margin:8px;padding:18px;font-size:18px;font-weight:700;touch-action:none;user-select:none}
+#ptt.tx{background:#c62828;color:#fff}
+.hint{margin-top:3px;color:#ffe08a;font-size:12px}
+#book{position:absolute;inset:0;overflow:auto;background:#0b1913;z-index:3;padding:10px 14px}
+#book[hidden]{display:none}
+#book table{width:100%;border-collapse:collapse;margin-bottom:14px;font-size:13px}
+#book th,#book td{border:1px solid #2d6a52;padding:5px 8px;text-align:left;vertical-align:top;width:50%}
+#book .you{color:#8fd3ff}#book .pilot{color:#b8f5a0}
+#heard{padding:0 10px 6px;min-height:22px;color:#8fd3ff;font-size:13px}
+#start{position:fixed;inset:0;background:#07110df2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:9;text-align:center;padding:20px}
+#start button{font-size:20px;padding:14px 36px}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+body{height:100dvh;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+#rotate{display:none;position:fixed;inset:0;background:#07110d;z-index:20;align-items:center;justify-content:center;text-align:center;padding:24px;font-size:20px}
+@media (pointer:coarse) and (orientation:portrait) and (max-width:700px){#rotate{display:flex}}
+/* phones held sideways */
+@media (max-height:540px){
+  body{font-size:12px}
+  header{flex-wrap:nowrap;overflow-x:auto;gap:4px;padding:4px 6px}
+  header button,header select{padding:5px 8px;white-space:nowrap;flex:none}
+  header small{font-size:9px}
+  #score{font-size:13px;white-space:nowrap}
+  aside{width:min(40%,300px)}
+  #strips{max-height:60%;padding:4px}
+  .hint{font-size:11px}
+  #log{font-size:11px;padding:4px}
+  #heard{min-height:0;padding:0 6px;font-size:11px;max-height:34px;overflow:hidden}
+  #ptt{margin:4px;padding:12px 6px;font-size:14px;flex:none}
+  #book{padding:6px 8px}
+  #book th,#book td{padding:3px 5px;font-size:11px}
+  #start{justify-content:safe center;overflow:auto;gap:8px;padding:10px}
+  #start h1{font-size:18px;margin:0}
+  #alert{font-size:11px;top:4px}
+}
+@media (max-height:540px) and (max-width:700px){header{gap:3px;padding:3px}header button,header select{padding:4px 5px;font-size:11px}#score{font-size:11px}}
+</style>
+</head>
+<body>
+<header>
+  <button data-pos="APP">Approach/Departure<span></span></button>
+  <button data-pos="TWR">Tower<span></span></button>
+  <button data-pos="GND">Ground<span></span></button>
+  <select id="lang" aria-label="ภาษาพูด"><option value="en">พูดภาษาอังกฤษ</option><option value="th">พูดภาษาไทย</option></select>
+  <button id="pause">หยุดชั่วคราว</button>
+  <button id="bookbtn">📖 สมุดสคริปต์</button>
+  <div id="score">คะแนน 0</div>
+</header>
+<main>
+  <div id="view"><div id="alert"></div><div id="book" hidden></div><canvas id="cv"></canvas></div>
+  <aside>
+    <div id="strips"></div>
+    <div id="log"></div>
+    <div id="heard"></div>
+    <button id="ptt">🎙️ กดเพื่อพูด (หรือ Space)</button>
+  </aside>
+</main>
+<div id="rotate">📱↻<br>หมุนมือถือเป็นแนวนอนเพื่อเล่น</div>
+<div id="start">
+  <h1>หอบังคับการบิน สุวรรณภูมิ (จำลอง)</h1>
+  <div>เกมจำลองแบบย่อ ห้ามใช้อ้างอิงการบินจริง<br>ใช้ Chrome ต่ออินเทอร์เน็ต และกด "อนุญาต" ไมโครโฟน</div>
+  <button id="go">เริ่มเกม</button>
+</div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const H=14.4, RAD=Math.PI/180, TS=2; // TS = game time speed
+const AIRLINES={THA:['THA','Thai','ไทย'],BKP:['BKP','Bangkok Air','บางกอกแอร์'],AIQ:['AIQ','Thai Asia','ไทยเอเชีย'],TVJ:['TVJ','Thaiviet Jet','ไทยเวียตเจ็ท'],SIA:['SIA','Singapore','สิงคโปร์'],UAE:['UAE','Emirates','เอมิเรตส์'],CPA:['CPA','Cathay','คาเธ่ย์'],JAL:['JAL','Japanair','เจแปนแอร์'],KAL:['KAL','Koreanair','โคเรียนแอร์'],QTR:['QTR','Qatari','กาตาร์รี']};
+// speeds in knots are rounded game values; real ones vary with weight and weather
+const TYPES={
+ A320:{en:'Airbus A320',th:'แอร์บัส A320',arr:220,app:137,rotate:145,acc:5.5,climb:220},
+ A388:{en:'Airbus A380',th:'แอร์บัส A380',arr:230,app:142,rotate:158,acc:4,climb:235},
+ B78X:{en:'Boeing 787-10',th:'โบอิ้ง 787-10',arr:235,app:145,rotate:160,acc:4.7,climb:240},
+ B773:{en:'Boeing 777-300',th:'โบอิ้ง 777-300',arr:240,app:148,rotate:162,acc:4.5,climb:245},
+ B77W:{en:'Boeing 777-300ER',th:'โบอิ้ง 777-300 อีอาร์',arr:240,app:150,rotate:165,acc:4.3,climb:250}};
+// real flights to/from Suvarnabhumi, checked against public flight trackers in 2026
+const FLIGHTS={
+ dep:[['THA','600','B77W'],['THA','676','B77W'],['THA','916','B77W'],['BKP','273','A320'],['AIQ','4106','A320'],['TVJ','100','A320']],
+ arr:[['SIA','708','B78X'],['UAE','372','A388'],['CPA','705','B773'],['JAL','31','B77W'],['KAL','651','B77W'],['QTR','830','B77W']]};
+let ac=[], pos='APP', lang='en', score=0, paused=true, spawnT=0, nextArr=true, alertT=0, conflicts=new Set(), incursions=new Set();
+
+const toXY=(u,v)=>({x:u*Math.cos(H*RAD)+v*Math.sin(H*RAD), y:-u*Math.sin(H*RAD)+v*Math.cos(H*RAD)});
+const toUV=(x,y)=>({u:x*Math.cos(H*RAD)-y*Math.sin(H*RAD), v:x*Math.sin(H*RAD)+y*Math.cos(H*RAD)});
+// latitude/longitude -> NM from the airport reference point (13°41'09"N 100°44'56"E)
+const dms=(d,m,s)=>d+m/60+s/3600;
+const ARP=[dms(13,41,9),dms(100,44,56)];
+const fromLL=(lat,lon)=>({x:(lon-ARP[1])*60*Math.cos(ARP[0]*RAD), y:(lat-ARP[0])*60});
+const runway=(a,b)=>{const p=toUV(...Object.values(fromLL(dms(13,a[0],a[1]),dms(100,a[2],a[3])))), q=toUV(...Object.values(fromLL(dms(13,b[0],b[1]),dms(100,b[2],b[3])))); return {u:(p.u+q.u)/2, s:p.v, n:q.v};};
+const RW={'02L':runway([39,54.63,43,45.28],[42,0.68,44,18.41]),'02R':runway([40,16.60,44,4.79],[42,13.21,44,35.44]),'01':runway([39,24.11,45,6.59],[41,30.17,45,39.72])};
+// published significant points, CAAT eAIP ENR 4.4 (AIRAC 2026-06-11)
+const FIXES=[['LEBIM',130515,1002825],['KASNI',130450,1004042],['REGOS',120007,1003454],['VANKO',123511,994538],['UKERA',120207,1000110],['BONVO',134410,994607],['SEMBO',145359,1001548],['UGUVO',150835,1001141],['NOBER',151636,1004006],['ALBOS',144442,1010142],['SELKA',142020,1015311],['DOSBU',135240,1015002],['GOMES',132406,1013506]]
+  .map(([n,la,lo])=>{const f=x=>dms(Math.floor(x/10000),Math.floor(x/100)%100,x%100), q=fromLL(f(la),f(lo)); return {n,brg:Math.atan2(q.x,q.y),nm:Math.hypot(q.x,q.y)};});
+// published frequencies, AD 2.18
+const FREQ={APP:'119.1 / 119.25',TWR:'118.2 / 119.0',GND:'121.7'};
+const GATES=['A1','A3','B2','B4','C1','C5','C7'];
+const sayFreq=f=>spell(f).replace('.',T('decimal','จุด'));
+const norm=a=>((a%360)+360)%360;
+const diff=(a,b)=>((a-b+540)%360)-180;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const d3=n=>String(Math.round(norm(n))||360).padStart(3,'0');
+const spell=s=>String(s).split('').join(' ');
+const call=p=>(lang==='th'?p.al[2]:p.al[1])+' '+spell(p.num);
+const tag=p=>p.al[0]+p.num;
+const T=(en,th)=>lang==='th'?th:en;
+const rwSay=r=>{const side=r.slice(2);return spell(r.slice(0,2))+(side==='L'?T(' left',' ซ้าย'):side==='R'?T(' right',' ขวา'):'')};
+
+/* ---------- audio ---------- */
+let actx, noise;
+function initAudio(){
+  actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+  actx.resume();
+}
+function staticSound(dur,vol){
+  if(!actx) return null;
+  const buf=actx.createBuffer(1,actx.sampleRate,actx.sampleRate), d=buf.getChannelData(0);
+  for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const s=actx.createBufferSource(), f=actx.createBiquadFilter(), g=actx.createGain();
+  s.buffer=buf; s.loop=true; f.type='bandpass'; f.frequency.value=1800; f.Q.value=.7; g.gain.value=vol;
+  s.connect(f).connect(g).connect(actx.destination); s.start();
+  if(dur) s.stop(actx.currentTime+dur);
+  return s;
+}
+function stopNoise(){ if(noise){try{noise.stop()}catch(e){} noise=null;} }
+let ttsQ=[], ttsNow=null, ttsWarned=false;
+function speak(text){ if(!window.speechSynthesis) return; ttsQ.push({text,lang,tries:0}); setTimeout(pump,60); }
+function hush(){ ttsQ=[]; ttsNow=null; if(window.speechSynthesis) speechSynthesis.cancel(); stopNoise(); }
+function pickVoice(l,localOnly){
+  return speechSynthesis.getVoices().find(v=>v.lang.replace('_','-').toLowerCase().startsWith(l)&&(!localOnly||v.localService));
+}
+function pump(){
+  if(ttsNow||mic||!ttsQ.length) return;
+  const item=ttsNow=ttsQ.shift();
+  const u=item.u=new SpeechSynthesisUtterance(item.text); // keep a reference so Chrome does not drop it
+  u.lang=item.lang==='th'?'th-TH':'en-US'; u.rate=1.05;
+  const v=pickVoice(item.lang,item.tries>0)||pickVoice(item.lang);
+  if(v) u.voice=v;
+  let timer;
+  const done=failed=>{
+    if(ttsNow!==item) return;
+    clearTimeout(timer); ttsNow=null; stopNoise();
+    if(failed){
+      speechSynthesis.cancel();
+      if(item.tries++<1) ttsQ.unshift(item);
+      else if(!ttsWarned){ ttsWarned=true; log('sys',`เครื่องนี้เล่นเสียง${item.lang==='th'?'ภาษาไทย':'ภาษาอังกฤษ'}ไม่ได้ อ่านคำตอบจากข้อความแทน หรือตรวจการตั้งค่าเสียงอ่าน (Text-to-Speech)`); }
+    } else staticSound(.15,.15);
+    setTimeout(pump,120);
+  };
+  u.onstart=()=>{ clearTimeout(timer); timer=setTimeout(()=>{speechSynthesis.cancel(); done(false);},5000+item.text.length*150); stopNoise(); staticSound(.12,.2); noise=staticSound(0,.025); };
+  u.onend=()=>done(false);
+  u.onerror=e=>done(e.error!=='interrupted'&&e.error!=='canceled');
+  timer=setTimeout(()=>done(true),4000);
+  speechSynthesis.resume(); speechSynthesis.speak(u);
+}
+function log(cls,text){
+  const d=document.createElement('div'); d.className=cls; d.textContent=text;
+  $('#log').append(d); $('#log').scrollTop=1e9;
+  while($('#log').children.length>80) $('#log').firstChild.remove();
+}
+function radio(p,text){ log('ac',`[${p.freq}] ${tag(p)}: ${text}`); if(p.freq===pos) speak(text); }
+function request(p,text){ p.wait=true; p.req=text; radio(p,text); }
+function points(n,why){
+  score+=n; $('#score').textContent='คะแนน '+score;
+  log('sys',`${n>0?'+':''}${n} ${why}`);
+}
+function warn(text){ $('#alert').textContent='⚠ '+text; $('#alert').style.display='block'; alertT=3; staticSound(.3,.3); }
+
+/* ---------- aircraft ---------- */
+function pickFlight(kind){
+  const free=FLIGHTS[kind].filter(f=>!ac.some(a=>a.num===f[1]));
+  const f=free[Math.floor(Math.random()*free.length)];
+  return {al:AIRLINES[f[0]], num:f[1], model:f[2], perf:TYPES[f[2]]};
+}
+const model=p=>T(p.perf.en,p.perf.th);
+function freeGate(){
+  for(let i=1;i<=7;i++) if(!ac.some(a=>a.gate===i)) return i;
+  return null;
+}
+const gatePos=g=>({u:0,v:-0.55+g*0.14});
+function spawnArrival(){
+  const side=Math.random()<.5?1:-1, gate=freeGate(); if(!gate) return;
+  const w=toXY(side*8,-17);
+  const f=pickFlight('arr'), v=f.perf.arr;
+  const p={...f,gate,type:'arr',state:'air',freq:'APP',x:w.x,y:w.y,alt:6000,tAlt:6000,spd:v,tSpd:v,hdg:norm(H-side*35),rw:null,turn:null};
+  p.tHdg=p.hdg; ac.push(p);
+  request(p,T(`Bangkok Approach, ${call(p)}, ${model(p)}, six thousand, inbound`,`กรุงเทพ แอพโพรช ${call(p)} ${model(p)} ความสูง 6000 ขอร่อนลง`));
+}
+function spawnDeparture(){
+  const gate=freeGate(); if(!gate) return;
+  const g=gatePos(gate), w=toXY(g.u,g.v);
+  const p={...pickFlight('dep'),gate,type:'dep',state:'gate',freq:'GND',u:g.u,v:g.v,x:w.x,y:w.y,alt:0,tAlt:0,spd:0,tSpd:0,hdg:H,tHdg:H,rw:null,path:[]};
+  ac.push(p);
+  request(p,T(`Suvarnabhumi Ground, ${call(p)}, ${model(p)}, stand ${GATES[gate-1]}, request pushback`,`สุวรรณภูมิ กราวด์ ${call(p)} ${model(p)} เกท ${GATES[gate-1]} ขอดันถอย`));
+}
+function move(p,path,next,spd){ p.state='taxi'; p.path=path.map(a=>({u:a[0],v:a[1]})); p.next=next; p.gs=spd||0.016; p.wait=false; }
+function remove(p){ ac=ac.filter(a=>a!==p); }
+
+function arrived(p){
+  const s=p.next; p.state=s;
+  if(s==='pushed') request(p,T(`${call(p)}, pushback complete, request taxi`,`${call(p)} ดันถอยเรียบร้อย ขอแท็กซี่`));
+  if(s==='holding') request(p,T(`${call(p)}, holding point ${p.rw==='01'?'B13':'E21'}, runway ${rwSay(p.rw)}`,`${call(p)} ถึงจุดรอ ${p.rw==='01'?'B13':'E21'} รันเวย์ ${rwSay(p.rw)}`));
+  if(s==='vacated') request(p,T(`${call(p)}, runway vacated via ${p.rw==='01'?'B5':'F4'}`,`${call(p)} ออกจากรันเวย์ทาง ${p.rw==='01'?'B5':'F4'} แล้ว`));
+  if(s==='holdcross') request(p,T(`${call(p)}, vacated via F4, holding short runway 0 2 right on taxiway whiskey, request cross`,`${call(p)} ออกทาง F4 รอบนแท็กซี่เวย์ W หน้ารันเวย์ 0 2 ขวา ขอข้าม`));
+  if(s==='crossed') request(p,T(`${call(p)}, runway crossed`,`${call(p)} ข้ามรันเวย์แล้ว`));
+  if(s==='parked'){ points(100,tag(p)+' เข้าเกทเรียบร้อย'); remove(p); }
+}
+function goAround(p){
+  p.state='air'; p.cleared=false; p.landOK=false; p.rw=null; p.tAlt=3000; p.tSpd=200; p.tHdg=H; p.freq='APP';
+  request(p,T(`${call(p)}, going around`,`${call(p)} กำลังโกอะราวด์`));
+}
+
+/* ---------- simulation ---------- */
+function stepAir(p,dt){
+  const uv=toUV(p.x,p.y);
+  if(p.state==='app'){
+    const r=RW[p.rw], off=uv.u-r.u, dist=r.s-uv.v;
+    p.tHdg=norm(H-clamp(off*40,-40,40));
+    if(dist<8) p.tSpd=Math.min(p.tSpd,180);
+    if(dist<5) p.tSpd=p.perf.app;
+    p.tAlt=Math.min(p.tAlt,Math.max(0,Math.round(dist*318)));
+    if(dist<0.8&&!p.landOK){ points(-30,tag(p)+' ไม่ได้รับอนุญาตลงจอด ต้องบินขึ้นใหม่'); goAround(p); return; }
+    if(dist<=0){
+      if(Math.abs(off)>0.15||p.alt>400){ points(-30,tag(p)+' ไม่อยู่ในแนวร่อน'); goAround(p); return; }
+      p.state='roll'; p.u=r.u; p.v=uv.v; p.alt=0; return;
+    }
+  }
+  const dh=diff(p.tHdg,p.hdg);
+  let step=3*dt;
+  if(p.turn&&Math.abs(dh)>step) p.hdg=norm(p.hdg+(p.turn==='L'?-step:step));
+  else { p.hdg=norm(p.hdg+clamp(dh,-step,step)); p.turn=null; }
+  p.alt+=clamp(p.tAlt-p.alt,-30*dt,35*dt);
+  p.spd+=clamp(p.tSpd-p.spd,-2*dt,3*dt);
+  const d=p.spd/3600*dt;
+  p.x+=Math.sin(p.hdg*RAD)*d; p.y+=Math.cos(p.hdg*RAD)*d;
+  const range=Math.hypot(p.x,p.y);
+  if(p.type==='dep'&&range>22&&p.freq==='APP'&&p.alt>=5000){
+    radio(p,T(`${call(p)}, leaving your airspace, good day`,`${call(p)} ออกจากเขตแล้ว สวัสดีครับ`));
+    points(100,tag(p)+' ส่งออกจากเขตสำเร็จ'); remove(p);
+  } else if(range>30){ points(-50,tag(p)+' หลุดออกจากเขตโดยไม่ได้จัดการ'); remove(p); }
+}
+function stepGround(p,dt,real){
+  if(p.state==='taxi'){
+    const t=p.path[0], du=t.u-p.u, dv=t.v-p.v, d=Math.hypot(du,dv), s=p.gs*real;
+    if(d<=s){ p.u=t.u; p.v=t.v; p.path.shift(); if(!p.path.length) arrived(p); }
+    else { p.u+=du/d*s; p.v+=dv/d*s; }
+  } else if(p.state==='roll'){
+    p.spd=Math.max(30,p.spd-3.5*dt); p.v+=p.spd/3600*dt;
+    const exit=p.rw==='01'?-0.1:0.05;
+    if(p.v>=exit&&p.spd<=60){
+      if(p.rw==='01') move(p,[[RW['01'].u,p.v],[0.43,p.v]],'vacated');
+      else move(p,[[RW['02L'].u,p.v],[-0.7,p.v]],'holdcross');
+    }
+  } else if(p.state==='takeoff'){
+    p.spd+=p.perf.acc*dt; p.v+=p.spd/3600*dt;
+    if(p.spd>=p.perf.rotate){ p.state='air'; p.tSpd=p.perf.climb; p.tAlt=4000; p.hdg=p.tHdg=H; }
+  }
+  const w=toXY(p.u,p.v); p.x=w.x; p.y=w.y;
+}
+const airborne=p=>p.state==='air'||p.state==='app';
+function onRunway(p,name){
+  const r=RW[name];
+  if(p.state==='app') return p.rw===name&&r.s-toUV(p.x,p.y).v<0.8;
+  if(airborne(p)||p.u===undefined) return false;
+  return Math.abs(p.u-r.u)<0.07&&p.v>r.s-0.1&&p.v<r.n+0.1;
+}
+function checkSafety(){
+  const now=new Set();
+  const air=ac.filter(airborne);
+  for(let i=0;i<air.length;i++) for(let j=i+1;j<air.length;j++){
+    const a=air[i], b=air[j];
+    const parallel=a.rw&&b.rw&&a.rw!==b.rw&&((a.state==='app'&&b.state==='app')||(a.alt<2000&&b.alt<2000));
+    if(!parallel&&Math.hypot(a.x-b.x,a.y-b.y)<3&&Math.abs(a.alt-b.alt)<950){
+      const k=tag(a)+' / '+tag(b); now.add(k); a.bad=b.bad=true; warn('ใกล้ชนกัน '+k);
+      if(!conflicts.has(k)) points(-50,'ระยะห่างต่ำกว่าเกณฑ์ '+k);
+    }
+  }
+  conflicts=now;
+  const inc=new Set();
+  for(const name in RW){
+    const on=ac.filter(p=>onRunway(p,name));
+    if(on.length>1&&on.some(p=>['app','roll','takeoff'].includes(p.state))){
+      const k=name+': '+on.map(tag).join(' / '); inc.add(name); on.forEach(p=>p.bad=true); warn('รันเวย์ไม่ว่าง '+k);
+      if(!incursions.has(name)) points(-75,'รุกล้ำรันเวย์ '+k);
+    }
+  }
+  incursions=inc;
+}
+function tick(real){
+  const dt=real*TS;
+  spawnT+=real;
+  if(spawnT>75&&ac.length<5){ spawnT=0; nextArr?spawnArrival():spawnDeparture(); nextArr=!nextArr; }
+  ac.forEach(p=>p.bad=false);
+  for(const p of [...ac]) airborne(p)?stepAir(p,dt):stepGround(p,dt,real);
+  checkSafety();
+  if(alertT>0&&(alertT-=real)<=0) $('#alert').style.display='none';
+}
+
+/* ---------- speech parsing ---------- */
+const EN_NUM={zero:0,oh:0,one:1,two:2,three:3,tree:3,four:4,fower:4,five:5,fife:5,six:6,seven:7,eight:8,nine:9,niner:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+const TH_D={'ศูนย์':0,'หนึ่ง':1,'เอ็ด':1,'สอง':2,'โท':2,'ยี่':2,'สาม':3,'สี่':4,'ห้า':5,'หก':6,'เจ็ด':7,'แปด':8,'เก้า':9};
+const TH_M={'สิบ':10,'ร้อย':100,'พัน':1000,'หมื่น':10000};
+const TH_RE=new RegExp(`(?:(?:${Object.keys(TH_D).concat(Object.keys(TH_M)).join('|')})\\s*)+`,'g');
+function thaiNum(m){
+  const tk=m.match(new RegExp(Object.keys(TH_D).concat(Object.keys(TH_M)).join('|'),'g'));
+  if(!tk.some(t=>t in TH_M)) return ' '+tk.map(t=>TH_D[t]).join(' ')+' ';
+  let total=0,d=null;
+  for(const t of tk){ if(t in TH_D) d=TH_D[t]; else { total+=(d===null?1:d)*TH_M[t]; d=null; } }
+  return ' '+(total+(d||0))+' ';
+}
+function normalize(s){
+  s=s.toLowerCase().replace(/(\d),(\d{3})/g,'$1$2').replace(/[,.!?]/g,' ').replace(/[๐-๙]/g,c=>c.charCodeAt(0)-3664);
+  s=s.replace(TH_RE,thaiNum);
+  s=s.replace(/\b[a-z]+\b/g,w=>Object.prototype.hasOwnProperty.call(EN_NUM,w)?EN_NUM[w]:w);
+  s=s.replace(/\b([2-9]0) ([1-9])\b/g,(m,a,b)=>+a + +b);
+  s=s.replace(/\b(\d{1,2}) thousand(?: (\d) hundred)?/g,(m,a,b)=>a*1000+(b||0)*100);
+  s=s.replace(/(\d{1,2})\s*พัน(?:\s*(\d)\s*ร้อย)?/g,(m,a,b)=>a*1000+(b||0)*100);
+  return s.replace(/\s+/g,' ').trim();
+}
+function findCallsign(s){
+  let best=null;
+  for(const p of ac){
+    const m=s.match(new RegExp('(?<!\\d)'+p.num.split('').join('[ -]*')+'(?!\\d)'));
+    if(m&&(!best||m.index<best.m.index)) best={p,m};
+  }
+  return best;
+}
+function parse(raw){
+  let s=normalize(raw);
+  const c=findCallsign(s); if(!c) return {s};
+  s=s.slice(0,c.m.index)+' '+s.slice(c.m.index+c.m[0].length);
+  const out={p:c.p};
+  const rm=s.match(/(?:runway|run way|รันเวย์|รันเวย|ทางวิ่ง)\s*(?:0\s*)?([12])(?!\d)\s*(left|right|l\b|r\b|ซ้าย|ขวา)?/);
+  if(rm){
+    const side=!rm[2]?'':/^(l|ซ้าย)/.test(rm[2])?'L':'R';
+    out.rw='0'+rm[1]+side;
+    s=s.replace(rm[0],' RWY ');
+  }
+  s=s.replace(/\b\d(?: \d)+\b/g,m=>m.replace(/ /g,''));
+  out.s=s;
+  return out;
+}
+const ok=(p,en,th)=>{ p.wait=false; radio(p,T(`${en}, ${call(p)}`,`${th} ${call(p)}`)); };
+const unable=(p,en,th)=>radio(p,T(`Unable, ${en}, ${call(p)}`,`ทำไม่ได้ ${th} ${call(p)}`));
+const again=p=>radio(p,T(`Say again, ${call(p)}`,`ขอทวนอีกครั้ง ${call(p)}`));
+
+function command(raw){
+  log('me','คุณ: '+raw);
+  const c=parse(raw), p=c.p, s=c.s;
+  if(!p){ log('sys','ไม่พบหมายเลขเที่ยวบินในคำพูด ลองพูดชื่อสายการบินและตัวเลขอีกครั้ง'); speak(T('Station calling, say again your callsign','ใครเรียกครับ ขอเลขเที่ยวบินอีกครั้ง')); return; }
+  if(p.freq!==pos){ log('sys',`${tag(p)} ไม่ได้อยู่ความถี่ ${pos} (อยู่ที่ ${p.freq})`); speak(T(`${call(p)} is not on this frequency`,`${call(p)} ไม่ได้อยู่ความถี่นี้`)); return; }
+
+  if(/contact|คอนแทค|คอนแท็ค|ติดต่อ/.test(s)){
+    let to=null;
+    if(/tower|ทาวเวอร์|หอ/.test(s)) to='TWR';
+    else if(/ground|กราวด์|กราว|ภาคพื้น/.test(s)) to='GND';
+    else if(/departure|approach|ดีพาร์|แอพ|แอป/.test(s)) to='APP';
+    if(!to) return again(p);
+    const allowed=(to==='TWR'&&(p.state==='app'||p.state==='holding'))||(to==='GND'&&(p.state==='vacated'||p.state==='crossed'))||(to==='APP'&&p.type==='dep'&&(p.state==='air'||p.state==='takeoff'));
+    if(!allowed) return unable(p,'not ready for handoff','ยังเปลี่ยนความถี่ไม่ได้');
+    const hz={TWR:p.rw==='02L'?'119.0':'118.2',GND:'121.7',APP:'119.25'}[to];
+    ok(p,'Contact '+{TWR:'tower',GND:'ground',APP:'departure'}[to]+' '+sayFreq(hz),'ติดต่อ'+{TWR:'ทาวเวอร์',GND:'กราวด์',APP:'ดีพาร์เจอร์'}[to]+' '+sayFreq(hz));
+    p.freq=to;
+    if(to==='TWR'&&p.state==='app') request(p,T(`Tower, ${call(p)}, ${model(p)}, on approach runway ${rwSay(p.rw)}`,`ทาวเวอร์ ${call(p)} ${model(p)} กำลังเข้าสู่รันเวย์ ${rwSay(p.rw)}`));
+    else if(to==='TWR') request(p,T(`Tower, ${call(p)}, ${model(p)}, ready for departure runway ${rwSay(p.rw)}`,`ทาวเวอร์ ${call(p)} ${model(p)} พร้อมวิ่งขึ้น รันเวย์ ${rwSay(p.rw)}`));
+    else if(to==='GND') request(p,T(`Ground, ${call(p)}, ${model(p)}, request taxi to gate`,`กราวด์ ${call(p)} ${model(p)} ขอแท็กซี่เข้าเกท`));
+    else request(p,T(`Departure, ${call(p)}, ${model(p)}, airborne, climbing four thousand`,`ดีพาร์เจอร์ ${call(p)} ${model(p)} กำลังไต่ระดับ 4000`));
+    return;
+  }
+
+  if(pos==='GND'){
+    if(/push ?back|ดันถอย|พุช|ถอยออก|ถอยหลัง/.test(s)){
+      if(p.state!=='gate') return unable(p,'not at the gate','ไม่ได้อยู่ที่เกท');
+      ok(p,'Pushback approved','อนุญาตดันถอย'); move(p,[[0,p.v-0.07]],'pushed',0.006); return;
+    }
+    if(/taxi|แท็กซี่|แทกซี่/.test(s)){
+      if(p.type==='arr'){
+        if(p.state!=='vacated'&&p.state!=='crossed') return unable(p,'cannot taxi now','ยังแท็กซี่ไม่ได้');
+        const g=gatePos(p.gate);
+        ok(p,'Taxi to stand '+GATES[p.gate-1],'แท็กซี่เข้าเกท '+GATES[p.gate-1]);
+        move(p,p.rw==='01'?[[0.38,p.v],[0.38,-0.7],[0,-0.7],[g.u,g.v]]:[[-0.38,p.v],[-0.38,g.v],[g.u,g.v]],'parked'); return;
+      }
+      if(p.state!=='pushed') return unable(p,'we need pushback first','ต้องดันถอยก่อน');
+      if(c.rw!=='02R'&&c.rw!=='01') return unable(p,'confirm departure runway 0 2 right or 0 1','ยืนยันรันเวย์ 0 2 ขวา หรือ 0 1');
+      p.rw=c.rw; const r=RW[p.rw];
+      const hp=p.rw==='01'?'B13':'E21';
+      ok(p,`Taxi to holding point ${hp}, runway ${rwSay(p.rw)}`,`แท็กซี่ไปจุดรอ ${hp} รันเวย์ ${rwSay(p.rw)}`);
+      move(p,p.rw==='01'?[[0,-0.7],[0.38,-0.7],[0.38,r.s],[0.5,r.s]]:[[-0.38,p.v],[-0.38,r.s],[-0.46,r.s]],'holding'); return;
+    }
+    return again(p);
+  }
+
+  if(pos==='TWR'){
+    if(/go ?around|โกอะราว|โกอราว|โกอะราวด์|ยกเลิกการลง|บินวน/.test(s)){
+      if(p.state!=='app') return unable(p,'not on approach','ไม่ได้อยู่ในแนวร่อน');
+      ok(p,'Going around','โกอะราวด์'); goAround(p); p.wait=false; return;
+    }
+    const wrong=c.rw&&p.rw&&c.rw!==p.rw;
+    if(/cross|ครอส|ข้าม/.test(s)){
+      if(p.state!=='holdcross') return unable(p,'not holding short','ไม่ได้รอข้ามรันเวย์');
+      if(c.rw!=='02R') return unable(p,'confirm crossing runway 0 2 right','ยืนยันข้ามรันเวย์ 0 2 ขวา');
+      ok(p,'Cross runway 0 2 right','ข้ามรันเวย์ 0 2 ขวา'); move(p,[[-0.45,p.v]],'crossed',0.012); return;
+    }
+    if(/take ?off|เทคออฟ|วิ่งขึ้น|บินขึ้น/.test(s)){
+      if(p.state!=='holding'&&p.state!=='lined') return unable(p,'not ready for departure','ยังไม่พร้อมวิ่งขึ้น');
+      if(!c.rw||wrong) return unable(p,'confirm runway '+rwSay(p.rw),'ยืนยันรันเวย์ '+rwSay(p.rw));
+      const r=RW[p.rw];
+      ok(p,`Cleared for takeoff runway ${rwSay(p.rw)}`,`อนุญาตวิ่งขึ้น รันเวย์ ${rwSay(p.rw)}`);
+      move(p,[[r.u,r.s]],'takeoff'); p.spd=0; return;
+    }
+    if(/line ?up|ไลน์อัพ|ไลน์อัป|เข้ารันเวย์|เข้าประจำ/.test(s)){
+      if(p.state!=='holding') return unable(p,'not at the holding point','ไม่ได้อยู่ที่จุดรอ');
+      if(wrong) return unable(p,'confirm runway '+rwSay(p.rw),'ยืนยันรันเวย์ '+rwSay(p.rw));
+      ok(p,`Line up and wait runway ${rwSay(p.rw)}`,`เข้าประจำรันเวย์ ${rwSay(p.rw)} และรอ`);
+      move(p,[[RW[p.rw].u,RW[p.rw].s]],'lined'); return;
+    }
+    if(/clear(ed)? (to |for )?land|อนุญาต(ให้)?ลง/.test(s)){
+      if(p.state!=='app') return unable(p,'not on approach','ไม่ได้อยู่ในแนวร่อน');
+      if(!c.rw||wrong) return unable(p,'confirm runway '+rwSay(p.rw),'ยืนยันรันเวย์ '+rwSay(p.rw));
+      p.landOK=true; ok(p,`Cleared to land runway ${rwSay(p.rw)}`,`อนุญาตลงจอด รันเวย์ ${rwSay(p.rw)}`); return;
+    }
+    return again(p);
+  }
+
+  /* APP */
+  if(p.state!=='air'&&p.state!=='app') return again(p);
+  if(/(clear(ed)?\b.*(approach|ils|i l s|rnp))|อนุญาต.*(แอพ|แอป|ร่อน|ils|ไอแอลเอส)/.test(s)){
+    if(p.type!=='arr') return unable(p,'we are departing','เป็นเที่ยวบินขาออก');
+    if(c.rw!=='01'&&c.rw!=='02L') return unable(p,'confirm arrival runway 0 2 left or 0 1','ยืนยันรันเวย์ 0 2 ซ้าย หรือ 0 1');
+    const uv=toUV(p.x,p.y), r=RW[c.rw], dist=r.s-uv.v;
+    if(p.alt>4200) return unable(p,'we are too high, request descent','สูงเกินไป ขอลดระดับก่อน');
+    if(dist<3||dist>20||Math.abs(uv.u-r.u)>6||Math.abs(diff(p.hdg,H))>90) return unable(p,'request vectors to final','ยังเข้าแนวร่อนไม่ได้ ขอหัวทิศนำเข้าแนว');
+    p.state='app'; p.rw=c.rw; p.cleared=true; p.turn=null; p.tSpd=Math.min(p.tSpd,200);
+    ok(p,`Cleared approach runway ${rwSay(p.rw)}`,`อนุญาตเข้าร่อนลง รันเวย์ ${rwSay(p.rw)}`); return;
+  }
+  const en=[], th=[];
+  const hm=s.match(/(?:heading|เฮดดิ้ง|เฮดดิง|หัวทิศ|ทิศ)\D{0,10}?(\d{1,3})(?!\d)/);
+  const am=s.match(/(?:descend|climb|maintain|altitude|ลดระดับ|ลดเพดาน|ไต่|เพดาน|ความสูง|รักษาระดับ)\D{0,25}?(\d{4,5})/);
+  const sm=s.match(/(?:speed|ความเร็ว)\D{0,15}?(\d{3})(?!\d)/);
+  if(hm&&+hm[1]<=360){
+    p.tHdg=norm(+hm[1]);
+    p.turn=/left|ซ้าย/.test(s)?'L':/right|ขวา/.test(s)?'R':null;
+    en.push((p.turn==='L'?'turn left ':p.turn==='R'?'turn right ':'')+'heading '+spell(d3(p.tHdg)));
+    th.push((p.turn==='L'?'เลี้ยวซ้าย ':p.turn==='R'?'เลี้ยวขวา ':'')+'หัวทิศ '+spell(d3(p.tHdg)));
+  }
+  if(am&&+am[1]>=2000&&+am[1]<=11000){
+    const a=+am[1], up=a>p.alt; p.tAlt=a;
+    en.push((up?'climb ':'descend ')+a); th.push((up?'ไต่ระดับ ':'ลดระดับ ')+a);
+  }
+  if(sm&&+sm[1]>=160&&+sm[1]<=280){ p.tSpd=+sm[1]; en.push('speed '+sm[1]); th.push('ความเร็ว '+sm[1]); }
+  if(!en.length) return again(p);
+  if(p.state==='app'){ p.state='air'; p.rw=null; p.cleared=false; }
+  ok(p,en.join(', '),th.join(' '));
+}
+
+/* ---------- push to talk ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const ANDROID=/Android/i.test(navigator.userAgent), TOUCH=matchMedia('(pointer:coarse)').matches;
+const MIC_LABEL=TOUCH?'🎙️ แตะเพื่อพูด':'🎙️ กดเพื่อพูด (หรือ Space)';
+let mic=null; // the open transmission, or null
+const FATAL={'not-allowed':'ไมโครโฟนถูกปิดกั้น กดอนุญาตไมค์ในแถบที่อยู่','service-not-allowed':'เครื่องนี้ไม่อนุญาตบริการรู้จำเสียง','network':'การรู้จำเสียงต้องใช้อินเทอร์เน็ต','audio-capture':'ไม่พบไมโครโฟน','language-not-supported':'เครื่องนี้ไม่รองรับการรู้จำภาษานี้'};
+function micButton(mode){
+  const b=$('#ptt'); b.classList.toggle('tx',mode==='on');
+  b.textContent=mode==='on'?'🔴 กำลังฟัง กดอีกครั้งเพื่อส่ง':mode==='wait'?'⏳ กำลังส่ง...':MIC_LABEL;
+}
+function listen(m){
+  if(mic!==m) return;
+  const r=new SR(); let cur=[];
+  r.lang=lang==='th'?'th-TH':'en-US'; r.continuous=!ANDROID; r.interimResults=true; r.maxAlternatives=4;
+  r.onresult=e=>{ if(mic!==m) return; cur=Array.from(e.results); m.cur=cur; $('#heard').textContent=m.parts.concat([cur]).flat().map(x=>x[0].transcript).join(' '); };
+  r.onerror=e=>{ if(mic!==m) return; if(FATAL[e.error]){ log('sys',FATAL[e.error]); m.closing=true; } };
+  // Chrome ends recognition by itself after a pause, so keep listening until the player closes the mic
+  r.onend=()=>{
+    if(mic!==m||m.rec!==r) return;
+    if(cur.length) m.parts.push(cur); m.cur=[];
+    if(m.closing) return finish(m);
+    if(Date.now()-m.t0>60000){ log('sys','เปิดไมค์ครบ 60 วินาที ส่งอัตโนมัติ'); return finish(m); }
+    setTimeout(()=>{ if(mic===m) m.closing?finish(m):listen(m); },150);
+  };
+  m.rec=r;
+  try{ r.start(); }catch(e){ log('sys','เปิดไมค์ไม่สำเร็จ ลองกดใหม่'); finish(m); }
+}
+function finish(m){
+  if(mic!==m) return;
+  mic=null; clearTimeout(m.timer); micButton('off'); $('#heard').textContent='';
+  const parts=m.cur.length?m.parts.concat([m.cur]):m.parts, results=parts.flat();
+  if(!results.length){ log('sys','ไม่ได้ยินคำพูด กดปุ่ม รอให้ขึ้น "กำลังฟัง" แล้วค่อยพูด'); setTimeout(pump,60); return; }
+  // try each recognition alternative, take the first that names an aircraft
+  const alts=[0,1,2,3].map(k=>results.map(x=>(x[k]||x[0]).transcript).join(' '));
+  command(alts.find(a=>parse(a).p)||alts[0]);
+  setTimeout(pump,60);
+}
+function micToggle(){
+  if(mic){
+    const m=mic; if(m.closing) return;
+    m.closing=true; micButton('wait'); staticSound(.15,.2);
+    try{ m.rec.stop(); }catch(e){}
+    m.timer=setTimeout(()=>{ if(mic===m){ const r=m.rec; finish(m); try{r.abort()}catch(e){} } },2500);
+    return;
+  }
+  if(paused) return;
+  if(!SR){ log('sys','เบราว์เซอร์นี้ไม่รองรับการรู้จำเสียง ใช้ Chrome'); return; }
+  initAudio(); hush(); staticSound(.12,.2);
+  mic={parts:[],cur:[],t0:Date.now(),closing:false};
+  micButton('on'); $('#heard').textContent='กำลังฟัง...';
+  listen(mic);
+}
+micButton('off');
+$('#ptt').addEventListener('click',e=>{ e.currentTarget.blur(); micToggle(); });
+addEventListener('keydown',e=>{ if(e.code==='Space'){ e.preventDefault(); if(!e.repeat) micToggle(); } });
+addEventListener('keyup',e=>{ if(e.code==='Space') e.preventDefault(); });
+
+/* ---------- drawing ---------- */
+const cv=$('#cv'), g=cv.getContext('2d');
+function draw(){
+  const W=cv.clientWidth, Hh=cv.clientHeight, dpr=devicePixelRatio||1;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(Hh*dpr)){ cv.width=Math.round(W*dpr); cv.height=Math.round(Hh*dpr); }
+  g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,Hh); g.font=(Hh<450?'10px':'12px')+' monospace'; g.textAlign='left';
+  const line=(a,b,col,w,dash)=>{g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();g.setLineDash([]);};
+  const text=(t,x,y,col)=>{g.fillStyle=col;g.fillText(t,x,y);};
+  if(pos==='APP'){
+    const k=Math.min(W,Hh)/52, P=(x,y)=>({x:W/2+x*k,y:Hh/2-(y+4)*k}), O=P(0,0);
+    g.strokeStyle='#15402f'; g.lineWidth=1;
+    for(const r of [5,10,15,20,25]){ g.beginPath(); g.arc(O.x,O.y,r*k,0,7); g.stroke(); text(r+' NM',O.x+3,O.y-r*k-2,'#3d7a61'); }
+    for(const n in RW){
+      const r=RW[n], a=toXY(r.u,r.s), b=toXY(r.u,r.n); line(P(a.x,a.y),P(b.x,b.y),'#e8f5ee',2);
+      if(n!=='02R'){
+        const f=toXY(r.u,r.s-14); line(P(a.x,a.y),P(f.x,f.y),'#2f8f68',1,[5,5]);
+        const l=P(f.x,f.y); text(n,l.x+(n==='01'?4:-24),l.y+12,'#5fc99b');
+      }
+    }
+    for(const f of FIXES){
+      const rr=['UKERA','REGOS','UGUVO'].includes(f.n)?18:Math.min(f.nm,21), q=P(Math.sin(f.brg)*rr,Math.cos(f.brg)*rr);
+      g.fillStyle='#8a7fd6'; g.beginPath(); g.moveTo(q.x,q.y-5); g.lineTo(q.x+5,q.y+4); g.lineTo(q.x-5,q.y+4); g.fill();
+      g.textAlign='center'; text(Hh<450?f.n:`${f.n} ${Math.round(f.nm)}NM`,q.x,q.y+16,'#8a7fd6'); g.textAlign='left';
+    }
+    for(const p of ac.filter(airborne)){
+      const q=P(p.x,p.y), col=p.bad?'#ff4d4d':p.freq==='APP'?'#7dff9b':'#6f8f80';
+      g.fillStyle=col; g.fillRect(q.x-4,q.y-4,8,8);
+      line(q,{x:q.x+Math.sin(p.hdg*RAD)*p.spd/60*k,y:q.y-Math.cos(p.hdg*RAD)*p.spd/60*k},col,1);
+      text(tag(p)+' '+p.model,q.x+8,q.y-8,col);
+      text(`${Math.round(p.alt/100)*100}ft ${Math.round(p.spd)}kt H${d3(p.hdg)}`,q.x+8,q.y+5,col);
+    }
+  } else {
+    const P=(u,v)=>({x:(u+1.05)/2.1*W,y:Hh-(v+1.95)/3.15*Hh});
+    const path=pts=>{for(let i=1;i<pts.length;i++) line(P(...pts[i-1]),P(...pts[i]),'#5a5320',3);};
+    path([[-0.38,RW['02R'].s],[-0.38,0.45]]); path([[0.38,RW['01'].s],[0.38,0.2]]); path([[-0.38,-0.7],[0.38,-0.7]]); path([[0,-0.7],[0,0.45]]);
+    path([[-0.59,RW['02R'].s],[-0.38,RW['02R'].s]]); path([[0.38,RW['01'].s],[RW['01'].u,RW['01'].s]]); path([[0.38,-0.1],[RW['01'].u,-0.1]]); path([[RW['02L'].u,0.05],[-0.38,0.05]]);
+    const tw=(t,u,v)=>{const q=P(u,v); g.textAlign='center'; text(t,q.x,q.y-5,'#e8d44d'); g.textAlign='left';};
+    tw('E21',-0.46,RW['02R'].s); tw('B13',0.49,RW['01'].s); tw('B5',0.47,-0.1); tw('F4',-0.7,0.05); tw('W',-0.48,0.05);
+    for(const n in RW){
+      const r=RW[n]; line(P(r.u,r.s),P(r.u,r.n),'#37474f',18); line(P(r.u,r.s),P(r.u,r.n),'#ddd',1,[10,10]);
+      const a=P(r.u,r.s), b=P(r.u,r.n);
+      g.textAlign='center'; text(n,a.x,a.y+18,'#fff'); text({'02L':'20R','02R':'20L','01':'19'}[n],b.x,b.y-8,'#fff'); g.textAlign='left';
+    }
+    const a=P(0.08,0.5), b=P(0.24,-0.45); g.fillStyle='#1f4a3a'; g.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);
+    text('TERMINAL',a.x+4,a.y-5,'#8fbfa9');
+    for(let i=1;i<=7;i++){ const q=P(0,gatePos(i).v); text(GATES[i-1],q.x+10,q.y+4,'#8fbfa9'); }
+    text('รันเวย์ตามพิกัด AIP / แท็กซี่เวย์และเกทเป็นผังย่อ',8,Hh-8,'#5f8f7a');
+    for(const p of ac){
+      let uv;
+      if(airborne(p)){ if(p.alt>2500) continue; uv=toUV(p.x,p.y); if(Math.abs(uv.u)>1||uv.v<-1.95||uv.v>1.2) continue; }
+      else uv=p;
+      const q=P(uv.u,uv.v), col=p.bad?'#ff4d4d':p.freq===pos?'#7dff9b':'#6f8f80';
+      g.fillStyle=col; g.beginPath(); g.arc(q.x,q.y,6,0,7); g.fill();
+      const parked=p.state==='gate'||p.state==='pushed'; g.textAlign=parked?'right':'left';
+      text(tag(p)+' '+p.model+(airborne(p)?` ${Math.round(p.alt)}ft`:''),q.x+(parked?-10:-24),q.y+(parked?4:-9),col); g.textAlign='left';
+    }
+    if(pos==='TWR') ac.filter(p=>p.state==='app').forEach((p,i)=>{
+      const d=RW[p.rw].s-toUV(p.x,p.y).v; text(`${tag(p)} ไฟนอล ${p.rw} ${Math.max(0,d).toFixed(1)} NM`,8,18+i*16,'#7dff9b');
+    });
+  }
+}
+const STATE={gate:'ที่เกท',pushed:'ดันถอยแล้ว',taxi:'กำลังเคลื่อนที่',holding:'รอหน้ารันเวย์',lined:'อยู่บนรันเวย์ รอวิ่งขึ้น',takeoff:'กำลังวิ่งขึ้น',air:'ในอากาศ',app:'ในแนวร่อน',roll:'ชะลอบนรันเวย์',vacated:'ออกจากรันเวย์แล้ว',holdcross:'รอข้าม 02R',crossed:'ข้ามแล้ว'};
+let stripHTML='';
+const RWTH={'01':'01','02L':'02 ซ้าย','02R':'02 ขวา'}, RWEN={'01':'01','02L':'02 left','02R':'02 right'};
+// returns [english, thai] phrase, or [null, note] when there is nothing to say yet
+function nextLine(p){
+  const en=p.al[1]+' '+p.num+', ', th=p.al[2]+' '+p.num+' ', say=(a,b)=>[en+a,th+b], r=p.rw;
+  const contact=(a,b)=>say('contact '+a,'ติดต่อ'+b);
+  switch(p.state){
+    case 'gate': return say('pushback approved','อนุญาตดันถอย');
+    case 'pushed': return say('taxi to runway 02 right','แท็กซี่ไปรันเวย์ 02 ขวา');
+    case 'holding': return p.freq==='GND'?contact('tower','ทาวเวอร์'):say('line up and wait runway '+RWEN[r],'เข้าประจำรันเวย์ '+RWTH[r]);
+    case 'lined': return say(`runway ${RWEN[r]}, cleared for takeoff`,`รันเวย์ ${RWTH[r]} อนุญาตวิ่งขึ้น`);
+    case 'holdcross': return say('cross runway 02 right','ข้ามรันเวย์ 02 ขวา');
+    case 'vacated': case 'crossed': return p.freq==='TWR'?contact('ground','กราวด์'):say('taxi to gate','แท็กซี่เข้าเกท');
+    case 'takeoff': return p.freq==='TWR'?contact('departure','ดีพาร์เจอร์'):[null,'รอเครื่องลอยตัว'];
+    case 'app': if(p.freq==='APP') return contact('tower','ทาวเวอร์');
+      return p.landOK?[null,'รอเครื่องลงจอด']:say(`runway ${RWEN[r]}, cleared to land`,`รันเวย์ ${RWTH[r]} อนุญาตลงจอด`);
+    case 'air': {
+      if(p.type==='dep'){
+        if(p.freq==='TWR') return contact('departure','ดีพาร์เจอร์');
+        return p.tAlt<7000?say('climb 7000','ไต่ระดับ 7000'):[null,'รอให้เครื่องออกจากเขต'];
+      }
+      if(p.tAlt>3000) return say('descend 3000','ลดระดับ 3000');
+      const uv=toUV(p.x,p.y), n=uv.u>0?'01':'02L', off=uv.u-RW[n].u, dist=RW[n].s-uv.v;
+      const turn=h=>say('heading '+d3(h),'หัวทิศ '+d3(h));
+      if(dist<5) return Math.abs(diff(p.tHdg,H+180))<10?[null,'รอให้ห่างสนามบินก่อน']:turn(H+180);
+      if(dist>20||Math.abs(off)>5.5||Math.abs(diff(p.hdg,H))>85){
+        const h=H-(off>0?40:-40); return Math.abs(diff(p.tHdg,h))<10?[null,'รอให้เข้าใกล้แนวร่อน']:turn(h);
+      }
+      if(p.alt>4200) return [null,'รอให้ลดระดับต่ำกว่า 4200'];
+      return say('cleared approach runway '+RWEN[n],'อนุญาตเข้าร่อนลง รันเวย์ '+RWTH[n]);
+    }
+    default: return [null,'รอเครื่องเคลื่อนที่'];
+  }
+}
+const hint=p=>{const [a,b]=nextLine(p); return a?`<div class="hint">พูดต่อ:<br>🇬🇧 ${a}<br>🇹🇭 ${b}</div>`:`<div class="hint">${b}</div>`;};
+function ui(){
+  const html=ac.filter(p=>p.freq===pos).map(p=>`<div class="strip ${p.wait?'wait':''}"><b>${tag(p)}</b> ${p.al[1]} ${p.num} · ${p.type==='arr'?'ขาเข้า':'ขาออก'}<br>${p.perf.en} · ${Math.round(p.spd)} kt<br>${STATE[p.state]}${p.rw?' · RWY '+p.rw:''}${p.landOK&&p.state==='app'?' · อนุญาตลงแล้ว':''}${hint(p)}</div>`).join('')||'<div class="strip">ไม่มีเครื่องบินในความถี่นี้</div>';
+  if(html!==stripHTML) $('#strips').innerHTML=stripHTML=html;
+  document.querySelectorAll('[data-pos]').forEach(b=>{
+    const n=ac.filter(p=>p.freq===b.dataset.pos&&p.wait).length;
+    b.classList.toggle('on',b.dataset.pos===pos);
+    const sp=b.querySelector('span'); sp.textContent=n||''; sp.className=n?'badge':'';
+  });
+}
+
+/* ---------- script book ---------- */
+// [position, you EN, you TH, pilot EN, pilot TH]
+const BOOK={
+ 'ขาออก (ตัวอย่าง Thai 600)':[
+  ['Ground','Thai 600, pushback approved','ไทย 600 อนุญาตดันถอย','Pushback approved, Thai 600','อนุญาตดันถอย ไทย 600'],
+  ['Ground','Thai 600, taxi to runway 02 right','ไทย 600 แท็กซี่ไปรันเวย์ 02 ขวา','Taxi to holding point E21, runway 02 right, Thai 600','แท็กซี่ไปจุดรอ E21 รันเวย์ 02 ขวา ไทย 600'],
+  ['Ground','Thai 600, contact tower','ไทย 600 ติดต่อทาวเวอร์','Contact tower 118 decimal 2, Thai 600','ติดต่อทาวเวอร์ 118 จุด 2 ไทย 600'],
+  ['Tower','Thai 600, line up and wait runway 02 right','ไทย 600 เข้าประจำรันเวย์ 02 ขวา','Line up and wait runway 02 right, Thai 600','เข้าประจำรันเวย์ 02 ขวา และรอ ไทย 600'],
+  ['Tower','Thai 600, runway 02 right, cleared for takeoff','ไทย 600 รันเวย์ 02 ขวา อนุญาตวิ่งขึ้น','Cleared for takeoff runway 02 right, Thai 600','อนุญาตวิ่งขึ้น รันเวย์ 02 ขวา ไทย 600'],
+  ['Tower','Thai 600, contact departure','ไทย 600 ติดต่อดีพาร์เจอร์','Contact departure 119 decimal 25, Thai 600','ติดต่อดีพาร์เจอร์ 119 จุด 25 ไทย 600'],
+  ['Departure','Thai 600, climb 7000','ไทย 600 ไต่ระดับ 7000','Climb 7000, Thai 600','ไต่ระดับ 7000 ไทย 600']],
+ 'ขาเข้า (ตัวอย่าง Singapore 708)':[
+  ['Approach','Singapore 708, descend 3000','สิงคโปร์ 708 ลดระดับ 3000','Descend 3000, Singapore 708','ลดระดับ 3000 สิงคโปร์ 708'],
+  ['Approach','Singapore 708, cleared approach runway 02 left','สิงคโปร์ 708 อนุญาตเข้าร่อนลง รันเวย์ 02 ซ้าย','Cleared approach runway 02 left, Singapore 708','อนุญาตเข้าร่อนลง รันเวย์ 02 ซ้าย สิงคโปร์ 708'],
+  ['Approach','Singapore 708, contact tower','สิงคโปร์ 708 ติดต่อทาวเวอร์','Contact tower 119 decimal 0, Singapore 708','ติดต่อทาวเวอร์ 119 จุด 0 สิงคโปร์ 708'],
+  ['Tower','Singapore 708, runway 02 left, cleared to land','สิงคโปร์ 708 รันเวย์ 02 ซ้าย อนุญาตลงจอด','Cleared to land runway 02 left, Singapore 708','อนุญาตลงจอด รันเวย์ 02 ซ้าย สิงคโปร์ 708'],
+  ['Tower','Singapore 708, cross runway 02 right','สิงคโปร์ 708 ข้ามรันเวย์ 02 ขวา','Cross runway 02 right, Singapore 708','ข้ามรันเวย์ 02 ขวา สิงคโปร์ 708'],
+  ['Tower','Singapore 708, contact ground','สิงคโปร์ 708 ติดต่อกราวด์','Contact ground 121 decimal 7, Singapore 708','ติดต่อกราวด์ 121 จุด 7 สิงคโปร์ 708'],
+  ['Ground','Singapore 708, taxi to gate','สิงคโปร์ 708 แท็กซี่เข้าเกท','Taxi to stand A1, Singapore 708','แท็กซี่เข้าเกท A1 สิงคโปร์ 708']],
+ 'คำสั่งเพิ่มเติม':[
+  ['Approach','Singapore 708, turn left heading 360','สิงคโปร์ 708 เลี้ยวซ้าย หัวทิศ 360','turn left heading 360, Singapore 708','เลี้ยวซ้าย หัวทิศ 360 สิงคโปร์ 708'],
+  ['Approach','Singapore 708, speed 200','สิงคโปร์ 708 ความเร็ว 200','speed 200, Singapore 708','ความเร็ว 200 สิงคโปร์ 708'],
+  ['Tower','Singapore 708, go around','สิงคโปร์ 708 โกอะราวด์','Going around, Singapore 708','โกอะราวด์ สิงคโปร์ 708']]};
+$('#book').innerHTML='<p>พูดภาษาที่เลือกไว้ด้านบน เปลี่ยนชื่อสายการบิน เลขเที่ยวบิน และรันเวย์ให้ตรงกับเครื่องในเกม (ดูบรรทัด "พูดต่อ" ในแถบเที่ยวบิน) เกมยังเดินต่อขณะอ่าน</p>'+
+  Object.entries(BOOK).map(([title,rows])=>`<h3>${title}</h3><table><tr><th>🇬🇧 English</th><th>🇹🇭 ไทย</th></tr>`+rows.map(([w,a,b,c,d],i)=>`<tr><th colspan="2">${i+1}. ${w}</th></tr><tr class="you"><td>คุณ: ${a}</td><td>คุณ: ${b}</td></tr><tr class="pilot"><td>นักบิน: ${c}</td><td>นักบิน: ${d}</td></tr>`).join('')+'</table>').join('');
+$('#bookbtn').onclick=e=>{ const open=$('#book').hidden; $('#book').hidden=!open; e.target.classList.toggle('on',open); e.target.textContent=open?'✖ ปิดสมุดสคริปต์':'📖 สมุดสคริปต์'; e.target.blur(); };
+
+/* ---------- controls ---------- */
+document.querySelectorAll('[data-pos]').forEach(b=>b.onclick=()=>{
+  pos=b.dataset.pos; b.blur(); hush();
+  const p=ac.find(a=>a.freq===pos&&a.wait); if(p) speak(p.req);
+});
+$('#lang').onchange=e=>{ lang=e.target.value; e.target.blur(); hush(); };
+$('#pause').onclick=e=>{ paused=!paused; e.target.textContent=paused?'เล่นต่อ':'หยุดชั่วคราว'; e.target.blur(); };
+document.querySelectorAll('[data-pos]').forEach(b=>b.insertAdjacentHTML('beforeend',`<small style="display:block;opacity:.7">${FREQ[b.dataset.pos]}</small>`));
+$('#go').onclick=()=>{ $('#start').style.display='none'; $('#go').blur(); initAudio(); paused=false; spawnArrival(); spawnDeparture(); };
+let last=performance.now();
+setInterval(()=>{ const now=performance.now(), real=Math.min(1,(now-last)/1000); last=now; if(!paused&&getComputedStyle($('#rotate')).display==='none') tick(real); ui(); draw(); },100);
+</script>
+</body>
+</html>
